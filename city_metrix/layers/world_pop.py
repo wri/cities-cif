@@ -61,19 +61,21 @@ class WorldPop(Layer):
             else:
                 raise Exception(f"WorldPop version {self.version} not supported") 
 
-            world_pop_ic = ee.ImageCollection(
+            # Not composited here: get_image_collection needs each image's native
+            # projection to convert counts correctly, and does the mean() itself.
+            world_pop_ic = (
                 dataset
                 .filterBounds(ee_rectangle['ee_geometry'])
                 .filter(ee.Filter.inList('year', [self.year]))
                 .select('population')
-                .mean()
             )
 
             data = get_image_collection(
                 world_pop_ic,
                 ee_rectangle,
                 spatial_resolution,
-                "world pop"
+                "world pop",
+                values_are_counts=True,
             ).population
 
         else:
@@ -93,24 +95,22 @@ class WorldPop(Layer):
             if self.version == 2:  # Awesome GEE Community Data stores aggesex classes as 'f_00', 'f_01', 'f_05', 'f_10', etc.
                 agesex_value = [_awesome_format(i) for i in agesex_value]
 
-            world_pop_age_sex_year = (world_pop_age_sex
-                                      .filterBounds(ee_rectangle['ee_geometry'])
-                                      .filter(ee.Filter.inList('year', [self.year]))
-                                      .select(agesex_value)
-                                      .mean()
-                                      )
-
-            world_pop_group_ic = ee.ImageCollection(
-                world_pop_age_sex_year
-                .reduce(ee.Reducer.sum())
-                .rename('sum_age_sex_group')
-            )
+            # Sum the selected bands per image (keeps each image's native projection).
+            # Not composited here: get_image_collection does the mean() itself.
+            world_pop_group_ic = (world_pop_age_sex
+                                  .filterBounds(ee_rectangle['ee_geometry'])
+                                  .filter(ee.Filter.inList('year', [self.year]))
+                                  .select(agesex_value)
+                                  .map(lambda img: img.reduce(ee.Reducer.sum())
+                                       .rename('sum_age_sex_group'))
+                                  )
 
             data = get_image_collection(
                 world_pop_group_ic,
                 ee_rectangle,
                 spatial_resolution,
-                "world pop age sex"
+                "world pop age sex",
+                values_are_counts=True,
             ).sum_age_sex_group
 
         return data

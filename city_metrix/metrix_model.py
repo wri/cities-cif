@@ -1638,17 +1638,40 @@ def set_resampling_for_continuous_raster(
 
 
 def get_image_collection(
-    image_collection: ImageCollection, ee_rectangle, scale: int, name: str = None
+    image_collection: ImageCollection,
+    ee_rectangle,
+    scale: int,
+    name: str = None,
+    values_are_counts: bool = False,
 ) -> xr.DataArray:
     """
     Read an ImageCollection from Google Earth Engine into an xarray DataArray
     :param image_collection: the ee.ImageCollection to read
     :param bbox: the bounding box (min x, min y, max x, max y) to read the data from
     :param name: optional name to print while reporting progress
+    :param values_are_counts: set True ONLY for layers whose pixel values are counts per
+        pixel (e.g. people per WorldPop cell). image_collection must then be the
+        un-composited source images, so each still carries its native projection; they
+        are mean-composited here.
+        GEE resamples with nearest neighbour, so counts requested on a grid with a different
+        pixel area are scaled by native_area / output_area (e.g. ~0.68x for WorldPop at 38N
+        on a 100 m UTM grid, and an overcount at finer resolutions). With this flag, each
+        image is converted to a per-m2 density using its own native pixel area, composited,
+        and multiplied by the output pixel area, so zonal sums are preserved.
+        Leave False for intensive values (reflectance, temperature, height, %, classes).
     :return:
     """
     if scale is None:
         raise Exception("Spatial_resolution cannot be None.")
+
+    if values_are_counts:
+        density = image_collection.map(
+            lambda img: img.divide(ee.Image.pixelArea().reproject(img.projection()))
+        )
+        # pixelArea() without reproject is evaluated in the requested output grid
+        image_collection = ee.ImageCollection(
+            density.mean().multiply(ee.Image.pixelArea())
+        )
 
     # See link regarding bug in crs specification https://github.com/google/Xee/issues/118
     crs = ee_rectangle["crs"]
